@@ -2,6 +2,8 @@
 
 NS_ASSUME_NONNULL_BEGIN
 
+extern NSUInteger const DesktopRollingMinuteLimit;
+
 @interface DesktopCandle : NSObject
 @property (nonatomic, strong) NSDate *time;
 @property (nonatomic, copy, nullable) NSString *tradingDay;

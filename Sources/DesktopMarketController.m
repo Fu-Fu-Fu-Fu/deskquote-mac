@@ -792,16 +792,19 @@ static NSString *TimeLabel(NSDate *time, NSString *format) {
 
 - (void)storeQuote:(DesktopQuote *)quote candles:(NSArray<DesktopCandle *> *)candles {
     NSString *symbol = quote.symbol;
-    if (_quotes[symbol] && [quote.time compare:_quotes[symbol].time] == NSOrderedAscending) {
+    DesktopQuote *previous = _quotes[symbol];
+    if (previous && [quote.time compare:previous.time] == NSOrderedAscending) {
         return;
     }
     _quotes[symbol] = quote;
-    [self mergeHistory:candles forSymbol:symbol];
+    if (candles.count || (quote.minute && (quote.price != previous.price || ![quote.minute isEqual:previous.minute]))) {
+        [self mergeHistory:candles forSymbol:symbol];
+    }
 }
 
 - (void)mergeHistory:(NSArray<DesktopCandle *> *)candles forSymbol:(NSString *)symbol {
     NSArray<DesktopCandle *> *merged = DesktopMergeMinuteCandles(_intraday[symbol] ?: @[], candles, _quotes[symbol]);
-    NSUInteger first = merged.count > 300 ? merged.count - 300 : 0;
+    NSUInteger first = merged.count > DesktopRollingMinuteLimit ? merged.count - DesktopRollingMinuteLimit : 0;
     _intraday[symbol] = [merged subarrayWithRange:NSMakeRange(first, merged.count - first)];
 }
 
@@ -1095,12 +1098,28 @@ static NSString *TimeLabel(NSDate *time, NSString *format) {
         [_panel saveFrameUsingName:_panel == _homePanel ? PanelFrame : FloatingPanelFrame];
         [NSUserDefaults.standardUserDefaults setBool:NO forKey:VisibleKey];
     }
-    if (notification.object == _detail) {
+    NSWindow *closedDetail = notification.object == _detail ? _detail : nil;
+    if (closedDetail) {
         _detailSymbol = nil;
         _detailGeneration++;
         _detailMinuteHistory = nil;
+        _dailyCandles = nil;
+        _chart.candles = @[];
+        _chart.dailyReferences = @[];
+        _chart.quote = nil;
     }
-    // The notification arrives before AppKit orders the closing window out.
-    dispatch_async(dispatch_get_main_queue(), ^{ [self updateTimer]; });
+    // AppKit is still closing the detail window while it delivers this notification.
+    dispatch_async(dispatch_get_main_queue(), ^{
+        if (closedDetail && self->_detail == closedDetail && !closedDetail.isVisible && !self->_detailSymbol) {
+            self->_detail = nil;
+            self->_detailPrice = nil;
+            self->_detailMeta = nil;
+            self->_detailStats = nil;
+            self->_detailStatus = nil;
+            self->_range = nil;
+            self->_chart = nil;
+        }
+        [self updateTimer];
+    });
 }
 @end

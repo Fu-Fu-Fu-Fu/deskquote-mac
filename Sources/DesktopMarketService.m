@@ -14,6 +14,8 @@
 }
 @end
 
+NSUInteger const DesktopRollingMinuteLimit = 300;
+
 static NSString * const GoldSymbol = @"XAUUSD";
 static NSString * const IndexSymbol = @"^NDX";
 static NSString * const FuturesSymbol = @"NQ=F";
@@ -264,6 +266,8 @@ static NSString *PathSymbol(NSString *symbol) {
         config.timeoutIntervalForRequest = 7;
         config.timeoutIntervalForResource = 11;
         config.requestCachePolicy = NSURLRequestReloadIgnoringLocalCacheData;
+        // Reloading skips cache reads but CFNetwork can still retain each polling response.
+        config.URLCache = nil;
         _session = [NSURLSession sessionWithConfiguration:config];
     }
     return self;
@@ -326,7 +330,7 @@ static NSTimeZone *YahooTimeZone(NSDictionary *meta) {
     return zone.length ? [NSTimeZone timeZoneWithName:zone] : nil;
 }
 
-- (NSArray<DesktopCandle *> *)yahooCandles:(NSDictionary *)result daily:(BOOL)daily {
+- (NSArray<DesktopCandle *> *)yahooCandles:(NSDictionary *)result daily:(BOOL)daily limit:(NSUInteger)limit {
     NSArray *times = result[@"timestamp"];
     if (![times isKindOfClass:NSArray.class]) {
         return @[];
@@ -338,7 +342,8 @@ static NSTimeZone *YahooTimeZone(NSDictionary *meta) {
     NSTimeZone *zone = overnight ? overnight.timeZone : YahooTimeZone(meta);
     NSDateFormatter *dayFormatter = zone ? TradingDayFormatter(zone) : nil;
     NSMutableArray<DesktopCandle *> *candles = [NSMutableArray array];
-    for (NSUInteger i = 0; i < times.count; i++) {
+    for (NSUInteger remaining = times.count; remaining > 0 && candles.count < limit; remaining--) {
+        NSUInteger i = remaining - 1;
         double timestamp = Number(times[i]);
         // Yahoo may append a quote snapshot with a timestamp between two one-minute bars.
         if (isfinite(timestamp) && timestamp > 0 &&
@@ -352,7 +357,7 @@ static NSTimeZone *YahooTimeZone(NSDictionary *meta) {
             }
         }
     }
-    return candles;
+    return candles.reverseObjectEnumerator.allObjects;
 }
 
 - (DesktopQuote *)yahooQuote:(NSDictionary *)result symbol:(NSString *)symbol {
@@ -493,7 +498,7 @@ static NSTimeZone *YahooTimeZone(NSDictionary *meta) {
     }
     [self yahooResponse:symbol range:@"1d" daily:NO completion:^(NSDictionary *result) {
         DesktopQuote *quote = [self yahooQuote:result symbol:symbol];
-        NSArray *candles = [self yahooCandles:result daily:NO];
+        NSArray *candles = [self yahooCandles:result daily:NO limit:DesktopRollingMinuteLimit];
         dispatch_async(dispatch_get_main_queue(), ^{ completion(quote, candles); });
     }];
 }
@@ -598,7 +603,7 @@ static id JSONPArray(NSData *data) {
     } else {
         NSString *range = daily ? @"1y" : (extended ? @"5d" : @"1d");
         [self yahooResponse:symbol range:range daily:daily completion:^(NSDictionary *result) {
-            NSArray *candles = [self yahooCandles:result daily:daily];
+            NSArray *candles = [self yahooCandles:result daily:daily limit:NSUIntegerMax];
             dispatch_async(dispatch_get_main_queue(), ^{ completion(candles); });
         }];
     }
